@@ -1,0 +1,810 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="description" content="最大24時間まで設定できる、ダイヤル式のデジタルタイマー。1/100秒表示、止めずにリスタート、終了時はバイブでお知らせ。" />
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%235ea8d3' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='13' r='8'/%3E%3Cpath d='M12 9v4l2.5 2.5M9 2.5h6'/%3E%3C/svg%3E" />
+    <title>タイマー</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=M+PLUS+Rounded+1c:wght@400;500;700;800&display=swap" rel="stylesheet" />
+    <style id="timer-style">
+      /* ===== タイマー本体のスタイル =====
+         ベージュ基調＋水色アクセント。ダークモードは端末の設定に追従します。 */
+      :root {
+        color-scheme: light dark;
+        --bg: #f1e8d5;
+        --surface: #fbf7ec;
+        --text: #403a30;
+        --dim: #8a7f6a;
+        --border: #ddd0b4;
+        --accent: #5ea8d3;
+        --accent-strong: #3d8cbd;
+        --accent-soft: #cfe8f5;
+        --on-accent: #ffffff;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #221d15;
+          --surface: #2e2820;
+          --text: #f0e7d3;
+          --dim: #b3a68c;
+          --border: #4a4130;
+          --accent: #8fc7e8;
+          --accent-strong: #a8d4f0;
+          --accent-soft: #2c4356;
+          --on-accent: #17303f;
+        }
+      }
+      * { box-sizing: border-box; }
+      html, body { margin: 0; padding: 0; }
+      body {
+        background: var(--bg);
+        color: var(--text);
+        font-family: "M PLUS Rounded 1c", "Hiragino Maru Gothic ProN", system-ui, sans-serif;
+        padding-bottom: max(env(safe-area-inset-bottom, 0px), var(--bottom-padding, 0px));
+        -webkit-tap-highlight-color: transparent;
+      }
+      button { font: inherit; cursor: pointer; min-height: 2rem; }
+      button:disabled { cursor: default; }
+
+      .timer-app {
+        display: flex;
+        flex-direction: column;
+        min-height: 100dvh;
+      }
+      @media (min-width: 768px) {
+        .timer-app {
+          display: grid;
+          grid-template-columns: minmax(0, 1fr) 400px;
+        }
+      }
+
+      /* --- デジタル表示 --- */
+      .readout {
+        flex: 1;
+        min-height: 180px;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        padding: 16px 20px 8px;
+        container-type: inline-size;
+      }
+      .status-pill {
+        border-radius: 999px;
+        padding: 4px 16px;
+        font-size: 14px;
+        font-weight: 700;
+        letter-spacing: 0.15em;
+        background: var(--accent-soft);
+        color: var(--accent-strong);
+      }
+      .status-pill.finished { background: var(--accent); color: var(--on-accent); }
+      .digits {
+        margin-top: 8px;
+        white-space: nowrap;
+        font-family: ui-monospace, "SF Mono", "Hiragino Sans", monospace;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        line-height: 1;
+        letter-spacing: -0.02em;
+      }
+      .digits .hms { font-size: clamp(3.2rem, 17.5cqw, 8.5rem); }
+      .digits .centis {
+        font-size: clamp(1.8rem, 9.5cqw, 4.6rem);
+        color: var(--accent-strong);
+      }
+      .digits.finished { color: var(--accent-strong); }
+      .setting-line { margin-top: 12px; font-size: 16px; color: var(--dim); font-variant-numeric: tabular-nums; }
+      .setting-line .value { font-family: ui-monospace, "SF Mono", monospace; font-weight: 700; }
+      .bar {
+        margin-top: 20px;
+        height: 10px;
+        width: 100%;
+        max-width: 576px;
+        overflow: hidden;
+        border-radius: 999px;
+        background: var(--accent-soft);
+      }
+      .bar-fill { height: 100%; border-radius: 999px; background: var(--accent); }
+
+      /* 終了時の点滅（バイブが使えない端末でも気づけるように） */
+      @keyframes timer-finished-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+      @keyframes timer-finished-flash { 0%, 100% { background-color: transparent; } 50% { background-color: var(--accent-soft); } }
+      .timer-finished-flash { animation: timer-finished-flash 0.9s ease-in-out infinite; }
+      .timer-finished-ring { animation: timer-finished-pulse 1.1s ease-in-out infinite; }
+      @media (prefers-reduced-motion: reduce) {
+        .timer-finished-ring, .timer-finished-flash { animation: none; }
+        .timer-finished-flash { background-color: var(--accent-soft); }
+      }
+
+      /* --- 操作部 --- */
+      .controls {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 4px 20px 20px;
+      }
+      @media (min-width: 768px) {
+        .controls { justify-content: center; padding: 32px 32px 32px 0; }
+      }
+      .main-buttons { display: flex; gap: 12px; }
+      .main-btn {
+        flex: 1;
+        height: 56px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 8px;
+        border-radius: 999px;
+        font-size: 18px;
+        font-weight: 700;
+      }
+      .main-btn.left {
+        border: 2px solid var(--accent);
+        background: var(--surface);
+        color: var(--accent-strong);
+      }
+      .main-btn.right {
+        border: none;
+        background: var(--accent);
+        color: var(--on-accent);
+        transition: opacity 0.15s;
+      }
+      .main-btn.right:disabled { opacity: 0.4; }
+      .main-btn svg { flex-shrink: 0; }
+
+      .setting-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        margin-bottom: 4px;
+      }
+      .setting-title { font-weight: 700; }
+      .setting-max { font-size: 12px; color: var(--dim); margin-left: 8px; }
+      .vibe-controls { display: flex; align-items: center; gap: 8px; }
+      .vibe-label { font-size: 14px; color: var(--dim); }
+      .vibe-test {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 999px;
+        padding: 2px 10px;
+        font-size: 12px;
+        font-weight: 700;
+        color: var(--accent-strong);
+        transition: opacity 0.15s;
+      }
+      .vibe-test:disabled { opacity: 0.4; }
+      .switch {
+        position: relative;
+        width: 56px;
+        height: 32px;
+        flex-shrink: 0;
+        border: none;
+        border-radius: 999px;
+        background: var(--border);
+        transition: background-color 0.15s;
+        padding: 0;
+      }
+      .switch[aria-checked="true"] { background: var(--accent); }
+      .switch .knob {
+        position: absolute;
+        top: 4px;
+        left: 4px;
+        width: 24px;
+        height: 24px;
+        border-radius: 999px;
+        background: var(--surface);
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+        transition: left 0.15s;
+      }
+      .switch[aria-checked="true"] .knob { left: 28px; }
+
+      /* --- ダイヤル（ドラム）--- */
+      .dial-card {
+        position: relative;
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 24px;
+        padding: 4px 8px;
+      }
+      .dial-band {
+        pointer-events: none;
+        position: absolute;
+        left: 8px;
+        right: 8px;
+        top: 58px;
+        height: 36px;
+        transform: translateY(-50%);
+        border-radius: 16px;
+        background: var(--accent-soft);
+      }
+      .dial-row { position: relative; display: flex; align-items: stretch; }
+      .dial { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .dial-scroll {
+        height: 108px;
+        overflow-y: auto;
+        overscroll-behavior: contain;
+        scroll-snap-type: y mandatory;
+        scrollbar-width: none;
+        outline: none;
+        -webkit-mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
+        mask-image: linear-gradient(to bottom, transparent, black 15%, black 85%, transparent);
+      }
+      .dial-scroll::-webkit-scrollbar { display: none; }
+      .dial-scroll:focus-visible { box-shadow: inset 0 0 0 2px var(--accent); border-radius: 12px; }
+      .dial-pad { padding-top: 36px; padding-bottom: 36px; }
+      .dial-num {
+        display: flex;
+        width: 100%;
+        height: 36px;
+        align-items: center;
+        justify-content: center;
+        scroll-snap-align: center;
+        border: none;
+        background: none;
+        padding: 0;
+        font-family: ui-monospace, "SF Mono", monospace;
+        font-variant-numeric: tabular-nums;
+        color: var(--text);
+        transition: font-size 0.1s, opacity 0.1s;
+      }
+      .dial-num.selected { font-size: 22px; font-weight: 700; color: var(--accent-strong); opacity: 1; }
+      .dial-num.near { font-size: 17px; opacity: 0.55; }
+      .dial-num.far { font-size: 15px; opacity: 0.3; }
+      .dial-label {
+        height: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        white-space: nowrap;
+        font-size: 11px;
+        font-weight: 700;
+        color: var(--dim);
+      }
+      .dial-sep { width: 16px; flex-shrink: 0; display: flex; flex-direction: column; }
+      .dial-sep .sym {
+        height: 108px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 20px;
+        font-weight: 700;
+        color: var(--dim);
+      }
+      .dial-sep .spacer { height: 20px; }
+
+      .note { margin: 8px 0 0; font-size: 12px; color: var(--dim); }
+      .note[hidden] { display: none; }
+
+      /* --- ±調整ボタン --- */
+      .adjust-grid {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 8px;
+        padding-bottom: 8px;
+      }
+      .adjust-btn {
+        border: 1px solid var(--border);
+        background: var(--surface);
+        border-radius: 999px;
+        padding: 6px 14px;
+        font-size: 14px;
+        font-weight: 700;
+        font-variant-numeric: tabular-nums;
+        color: var(--accent-strong);
+        transition: opacity 0.15s;
+      }
+      .adjust-btn:disabled { opacity: 0.4; }
+    </style>
+  </head>
+  <body>
+    <!-- ===== タイマー本体 ===== -->
+    <main class="timer-app">
+      <section class="readout" id="readout" aria-label="残り時間">
+        <span class="status-pill" id="status-pill">待機中</span>
+        <div class="digits" id="digits" role="timer" aria-label="残り 00:03:00.00">
+          <span class="hms" id="digits-hms">00:03:00</span><span class="centis" id="digits-centis">.00</span>
+        </div>
+        <div class="setting-line">設定 <span class="value" id="setting-value">00:03:00.00</span></div>
+        <div class="bar" aria-hidden="true"><div class="bar-fill" id="bar-fill" style="width: 100%"></div></div>
+      </section>
+
+      <section class="controls">
+        <div class="main-buttons">
+          <button type="button" class="main-btn left" id="left-btn" aria-label="リセット（設定時間に戻す）"></button>
+          <button type="button" class="main-btn right" id="right-btn" aria-label="スタート"></button>
+        </div>
+
+        <div>
+          <div class="setting-head">
+            <div>
+              <span class="setting-title">設定時間</span><span class="setting-max">最大24時間</span>
+            </div>
+            <div class="vibe-controls">
+              <span class="vibe-label">バイブ</span>
+              <button type="button" class="vibe-test" id="vibe-test" aria-label="バイブをテスト">テスト</button>
+              <button type="button" class="switch" id="vibe-switch" role="switch" aria-checked="true" aria-label="終了時のバイブ">
+                <span class="knob"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="dial-card">
+            <div class="dial-band" aria-hidden="true"></div>
+            <div class="dial-row" id="dial-row"><!-- ダイヤルは JavaScript で組み立てます --></div>
+          </div>
+
+          <p class="note" id="note-vibe-unsupported" hidden>この端末・ブラウザではバイブが使えないため、終了時は画面の点滅でお知らせします。</p>
+          <p class="note" id="note-vibe-blocked" hidden>バイブがブロックされているため、終了時は画面の点滅でお知らせします。</p>
+          <p class="note" id="note-running" hidden>設定の変更は「リスタート」で反映されます。</p>
+          <p class="note" id="note-stopped" hidden>「スタート」で続きから再開、「リセット」で設定時間に戻ります。</p>
+        </div>
+
+        <div class="adjust-grid" id="adjust-grid"><!-- ±ボタンは JavaScript で組み立てます --></div>
+      </section>
+    </main>
+
+    <!-- ===== GitHub公開セクション（ダウンロードされる index.html には含まれません）===== -->
+
+    <script id="timer-script">
+      "use strict";
+      /* ===== タイマー本体 =====
+         最大24時間、HH:MM:SS.cc のデジタル表示。設定はダイヤル（ドラム）式。
+         左ボタンは実行中「停止」（数値はそのまま凍結）、それ以外は「リセット」。
+         右ボタンは「スタート」、実行中は同じ場所が「リスタート」になり、
+         停止を介さず設定時間から数え直します。終了時は音ではなくバイブ＋画面点滅。 */
+
+      var MAX_MS = 24 * 60 * 60 * 1000;
+      var ITEM_H = 36; // ダイヤル1目盛りの高さ(px)。3段表示でコンパクトに。
+      var STATUS_LABEL = { idle: "待機中", running: "実行中", stopped: "停止中", finished: "終了" };
+      // ±調整: +15秒/+15分/+3時間 の下に − が縦に揃う並び。
+      var ADJUSTMENTS = [
+        { label: "+15秒", unit: "15秒", ms: 15000 },
+        { label: "+15分", unit: "15分", ms: 900000 },
+        { label: "+3時間", unit: "3時間", ms: 10800000 },
+        { label: "-15秒", unit: "15秒", ms: -15000 },
+        { label: "-15分", unit: "15分", ms: -900000 },
+        { label: "-3時間", unit: "3時間", ms: -10800000 }
+      ];
+      var DIAL_DEFS = [
+        { key: "hours", label: "時間", max: 24 },
+        { key: "minutes", label: "分", max: 59 },
+        { key: "seconds", label: "秒", max: 59 },
+        { key: "centis", label: "1/100秒", max: 99 }
+      ];
+      var ICONS = {
+        play: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M7 4.5v15l13-7.5z"/></svg>',
+        stop: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><rect x="5.5" y="5.5" width="13" height="13" rx="2"/></svg>',
+        restart: '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1"/><path d="M3.5 3.8v4.7h4.7"/></svg>'
+      };
+
+      // 状態。残り時間は終了時刻(endAtMs)から都度計算するので、
+      // バックグラウンドで描画が止まってもずれません。
+      var state = {
+        durationMs: 3 * 60 * 1000, // 初期設定 3分
+        status: "idle", // idle | running | stopped | finished
+        endAtMs: null,
+        remainingMs: 3 * 60 * 1000,
+        vibrationEnabled: true
+      };
+      var finishAlert = false;
+      var vibrateSupported = typeof navigator !== "undefined" && typeof navigator.vibrate === "function";
+      var vibrateBlocked = false;
+      var alertTimers = [];
+
+      function pad2(n) { return String(n).padStart(2, "0"); }
+      function formatHmsCs(ms) {
+        var totalCs = Math.floor(Math.max(0, ms) / 10);
+        var cs = totalCs % 100;
+        var totalSec = Math.floor(totalCs / 100);
+        var sec = totalSec % 60;
+        var totalMin = Math.floor(totalSec / 60);
+        var min = totalMin % 60;
+        var hours = Math.floor(totalMin / 60);
+        return pad2(hours) + ":" + pad2(min) + ":" + pad2(sec) + "." + pad2(cs);
+      }
+      function partsOf(ms) {
+        var totalCs = Math.round(Math.max(0, ms) / 10);
+        var centis = totalCs % 100;
+        var totalSec = Math.floor(totalCs / 100);
+        var seconds = totalSec % 60;
+        var totalMin = Math.floor(totalSec / 60);
+        var minutes = totalMin % 60;
+        var hours = Math.floor(totalMin / 60);
+        return { hours: hours, minutes: minutes, seconds: seconds, centis: centis };
+      }
+      function msOfParts(p) {
+        return ((p.hours * 60 + p.minutes) * 60 + p.seconds) * 1000 + p.centis * 10;
+      }
+      function remainingNow() {
+        if (state.status === "running" && state.endAtMs != null) {
+          return Math.max(0, state.endAtMs - Date.now());
+        }
+        if (state.status === "finished") return 0;
+        return state.remainingMs;
+      }
+
+      function tryVibrate(pattern) {
+        if (!vibrateSupported) return false;
+        var accepted = navigator.vibrate(pattern);
+        if (!accepted && pattern !== 0 && !vibrateBlocked) {
+          vibrateBlocked = true;
+          renderNotes();
+        }
+        return accepted;
+      }
+
+      /* --- ダイヤル --- */
+      var dials = {}; // key -> { scroller, buttons, value, max, programmatic }
+
+      function buildDials() {
+        var row = document.getElementById("dial-row");
+        row.innerHTML = "";
+        DIAL_DEFS.forEach(function (def, i) {
+          if (i > 0) {
+            var sep = document.createElement("div");
+            sep.className = "dial-sep";
+            sep.setAttribute("aria-hidden", "true");
+            sep.innerHTML = '<div class="sym">' + (def.key === "centis" ? "." : ":") + '</div><div class="spacer"></div>';
+            row.appendChild(sep);
+          }
+          var dial = document.createElement("div");
+          dial.className = "dial";
+          var scroller = document.createElement("div");
+          scroller.className = "dial-scroll";
+          scroller.tabIndex = 0;
+          scroller.setAttribute("role", "group");
+          var pad = document.createElement("div");
+          pad.className = "dial-pad";
+          var buttons = [];
+          for (var v = 0; v <= def.max; v++) {
+            (function (value) {
+              var btn = document.createElement("button");
+              btn.type = "button";
+              btn.className = "dial-num far";
+              btn.textContent = pad2(value);
+              btn.tabIndex = -1;
+              btn.setAttribute("aria-label", def.label + "を" + value + "に設定");
+              btn.addEventListener("click", function () { pickDial(def.key, value); });
+              pad.appendChild(btn);
+              buttons.push(btn);
+            })(v);
+          }
+          scroller.appendChild(pad);
+          var label = document.createElement("div");
+          label.className = "dial-label";
+          label.textContent = def.label;
+          dial.appendChild(scroller);
+          dial.appendChild(label);
+          row.appendChild(dial);
+
+          dials[def.key] = {
+            def: def, scroller: scroller, buttons: buttons,
+            value: 0, programmatic: null, settleTimer: null
+          };
+          scroller.addEventListener("scroll", function () { onDialScroll(def.key); });
+          scroller.addEventListener("keydown", function (event) {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              var next = dials[def.key].value + (event.key === "ArrowDown" ? 1 : -1);
+              pickDial(def.key, Math.min(def.max, Math.max(0, next)));
+            }
+          });
+        });
+      }
+
+      function scrollDialTo(key, value, smooth) {
+        var d = dials[key];
+        var target = value * ITEM_H;
+        d.programmatic = { target: target, until: Date.now() + 800 };
+        d.scroller.scrollTo({ top: target, behavior: smooth ? "smooth" : "auto" });
+      }
+
+      function onDialScroll(key) {
+        var d = dials[key];
+        var el = d.scroller;
+        if (d.programmatic) {
+          if (Math.abs(el.scrollTop - d.programmatic.target) <= 1) {
+            d.programmatic = null;
+          } else if (Date.now() < d.programmatic.until) {
+            return; // 自分で回したスクロールは「設定変更」として扱わない
+          } else {
+            d.programmatic = null;
+          }
+        }
+        var index = Math.min(d.def.max, Math.max(0, Math.round(el.scrollTop / ITEM_H)));
+        if (index !== d.value) turnDial(key, index);
+        clearTimeout(d.settleTimer);
+        d.settleTimer = setTimeout(function () {
+          if (Math.abs(el.scrollTop - d.value * ITEM_H) > 1) scrollDialTo(key, d.value, true);
+        }, 120);
+      }
+
+      function pickDial(key, value) {
+        turnDial(key, value);
+        scrollDialTo(key, value, true);
+      }
+
+      // ダイヤルを回す。24時間ちょうどが上限なので、24時に合わせると下の桁は
+      // 0に戻り、24時のまま下の桁を回すと23時に下がって受け付けます。
+      function turnDial(key, value) {
+        var parts = partsOf(state.durationMs);
+        parts[key] = value;
+        if (key === "hours" && value === 24) {
+          parts.minutes = 0; parts.seconds = 0; parts.centis = 0;
+        } else if (key !== "hours" && parts.hours === 24 && value > 0) {
+          parts.hours = 23;
+        }
+        setDuration(msOfParts(parts));
+      }
+
+      // 設定時間の変更。待機中・終了後は表示も追従し、実行中・停止中は
+      // 次のリスタートから反映されます（停止中の表示は凍結したまま）。
+      function setDuration(ms) {
+        state.durationMs = Math.max(0, Math.min(MAX_MS, ms));
+        if (state.status === "idle" || state.status === "finished") {
+          state.status = "idle";
+          state.endAtMs = null;
+          state.remainingMs = state.durationMs;
+          stopFinishAlert();
+        }
+        syncDials();
+        render();
+      }
+
+      function syncDials() {
+        var parts = partsOf(state.durationMs);
+        DIAL_DEFS.forEach(function (def) {
+          var d = dials[def.key];
+          var value = parts[def.key];
+          d.value = value;
+          d.scroller.setAttribute("aria-label", def.label + "のダイヤル（現在 " + value + "）");
+          d.buttons.forEach(function (btn, i) {
+            var distance = Math.abs(i - value);
+            btn.className = "dial-num " + (distance === 0 ? "selected" : distance === 1 ? "near" : "far");
+            btn.setAttribute("aria-pressed", distance === 0 ? "true" : "false");
+          });
+          if (Math.abs(d.scroller.scrollTop - value * ITEM_H) > ITEM_H / 2) {
+            scrollDialTo(def.key, value, true);
+          }
+        });
+      }
+
+      /* --- ±調整ボタン --- */
+      var adjustButtons = [];
+      function buildAdjustments() {
+        var grid = document.getElementById("adjust-grid");
+        grid.innerHTML = "";
+        adjustButtons = ADJUSTMENTS.map(function (adj) {
+          var btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "adjust-btn";
+          btn.textContent = adj.label;
+          btn.setAttribute("aria-label",
+            adj.ms > 0 ? "設定時間に" + adj.unit + "追加" : "設定時間から" + adj.unit + "引く");
+          btn.addEventListener("click", function () {
+            setDuration(state.durationMs + adj.ms);
+          });
+          grid.appendChild(btn);
+          return btn;
+        });
+      }
+
+      /* --- メインボタン --- */
+      // 右ボタン: スタート（停止中は続きから再開）／実行中はリスタート
+      // （止めずに設定時間から数え直し）。
+      function startOrRestart() {
+        var remaining = remainingNow();
+        var canStart = state.status === "stopped" ? remaining > 0 : state.durationMs > 0;
+        if (!canStart) return;
+        stopFinishAlert();
+        // このタップがバイブ有効化のきっかけになります（ほぼ感じない短い振動）。
+        if (state.vibrationEnabled) tryVibrate(10); else tryVibrate(0);
+        var from = state.status === "stopped" ? Math.round(remaining) : state.durationMs;
+        state.status = "running";
+        state.endAtMs = Date.now() + from;
+        state.remainingMs = from;
+        startTicking();
+        acquireWakeLock();
+        render();
+      }
+
+      // 左ボタン（実行中）: 停止。数値はそのまま凍結します。
+      function stop() {
+        if (state.status !== "running") return;
+        var frozen = Math.round(remainingNow());
+        if (frozen <= 0) {
+          state.status = "finished";
+          state.endAtMs = null;
+          state.remainingMs = 0;
+        } else {
+          state.status = "stopped";
+          state.endAtMs = null;
+          state.remainingMs = frozen;
+        }
+        stopTicking();
+        releaseWakeLock();
+        render();
+      }
+
+      // 左ボタン（実行中でないとき）: リセット。設定時間の表示に戻ります。
+      function reset() {
+        stopFinishAlert();
+        tryVibrate(0);
+        state.status = "idle";
+        state.endAtMs = null;
+        state.remainingMs = state.durationMs;
+        stopTicking();
+        releaseWakeLock();
+        render();
+      }
+
+      /* --- 終了アラート: 長めのバイブ繰り返し＋画面点滅（約20秒）--- */
+      function startFinishAlert() {
+        finishAlert = true;
+        document.getElementById("readout").classList.add("timer-finished-flash");
+        document.getElementById("bar-fill").classList.add("timer-finished-ring");
+        if (state.vibrationEnabled) {
+          var pattern = [400, 150, 400, 150, 400, 150, 800];
+          tryVibrate(pattern);
+          alertTimers.push(setInterval(function () { tryVibrate(pattern); }, 2600));
+        }
+        alertTimers.push(setTimeout(function () { stopFinishAlert(); render(); }, 20000));
+        acquireWakeLock();
+      }
+      function stopFinishAlert() {
+        if (!finishAlert) return;
+        finishAlert = false;
+        alertTimers.forEach(function (t) { clearInterval(t); clearTimeout(t); });
+        alertTimers = [];
+        tryVibrate(0);
+        document.getElementById("readout").classList.remove("timer-finished-flash");
+        document.getElementById("bar-fill").classList.remove("timer-finished-ring");
+        if (state.status !== "running") releaseWakeLock();
+      }
+
+      /* --- 画面を点けたままにする（対応ブラウザのみ・ベストエフォート）--- */
+      var wakeLock = null;
+      function acquireWakeLock() {
+        if (!("wakeLock" in navigator) || wakeLock) return;
+        navigator.wakeLock.request("screen").then(function (lock) {
+          wakeLock = lock;
+          lock.addEventListener("release", function () { if (wakeLock === lock) wakeLock = null; });
+        }).catch(function () { /* 取得できなくてもタイマーは動きます */ });
+      }
+      function releaseWakeLock() {
+        if (wakeLock) { wakeLock.release().catch(function () {}); wakeLock = null; }
+      }
+      document.addEventListener("visibilitychange", function () {
+        if (document.visibilityState === "visible" &&
+            (state.status === "running" || finishAlert)) {
+          acquireWakeLock();
+        }
+      });
+
+      /* --- 描画 --- */
+      var tickRaf = null;
+      var tickInterval = null;
+      var tickTimeout = null;
+      function startTicking() {
+        stopTicking();
+        var loop = function () { tick(); tickRaf = requestAnimationFrame(loop); };
+        tickRaf = requestAnimationFrame(loop);
+        tickInterval = setInterval(tick, 31); // rAF が絞られる環境向け
+        if (state.endAtMs != null) {
+          tickTimeout = setTimeout(tick,
+            Math.min(Math.max(0, state.endAtMs - Date.now()), 2147483647));
+        }
+      }
+      function stopTicking() {
+        if (tickRaf != null) cancelAnimationFrame(tickRaf);
+        if (tickInterval != null) clearInterval(tickInterval);
+        if (tickTimeout != null) clearTimeout(tickTimeout);
+        tickRaf = tickInterval = tickTimeout = null;
+      }
+      function tick() {
+        if (state.status === "running" && remainingNow() <= 0) {
+          state.status = "finished";
+          state.endAtMs = null;
+          state.remainingMs = 0;
+          stopTicking();
+          startFinishAlert();
+          render();
+          return;
+        }
+        renderReadout();
+      }
+
+      function renderReadout() {
+        var remaining = remainingNow();
+        var display = (state.status === "idle" || state.status === "finished")
+          ? (state.status === "finished" && finishAlert ? 0 : state.durationMs)
+          : remaining;
+        if (state.status === "finished" && !finishAlert) display = state.durationMs;
+        var formatted = formatHmsCs(display);
+        var dot = formatted.indexOf(".");
+        document.getElementById("digits-hms").textContent = formatted.slice(0, dot);
+        document.getElementById("digits-centis").textContent = formatted.slice(dot);
+        document.getElementById("digits").setAttribute("aria-label", "残り " + formatted);
+        document.getElementById("digits").classList.toggle("finished", state.status === "finished");
+        document.getElementById("setting-value").textContent = formatHmsCs(state.durationMs);
+        var base = (state.status === "running" || state.status === "stopped")
+          ? Math.max(state.durationMs, remaining) : state.durationMs;
+        var fraction = base > 0 ? Math.min(1, Math.max(0, display / base)) : 0;
+        document.getElementById("bar-fill").style.width = (fraction * 100) + "%";
+      }
+
+      function renderNotes() {
+        document.getElementById("note-vibe-unsupported").hidden =
+          !(state.vibrationEnabled && !vibrateSupported);
+        document.getElementById("note-vibe-blocked").hidden =
+          !(state.vibrationEnabled && vibrateSupported && vibrateBlocked);
+        document.getElementById("note-running").hidden = state.status !== "running";
+        document.getElementById("note-stopped").hidden = state.status !== "stopped";
+      }
+
+      function render() {
+        var pill = document.getElementById("status-pill");
+        pill.textContent = STATUS_LABEL[state.status];
+        pill.classList.toggle("finished", state.status === "finished");
+
+        var isRunning = state.status === "running";
+        var left = document.getElementById("left-btn");
+        left.innerHTML = (isRunning ? ICONS.stop : ICONS.restart) +
+          "<span>" + (isRunning ? "停止" : "リセット") + "</span>";
+        left.setAttribute("aria-label",
+          isRunning ? "停止（数値はそのまま残す）" : "リセット（設定時間に戻す）");
+
+        var right = document.getElementById("right-btn");
+        right.innerHTML = (isRunning ? ICONS.restart : ICONS.play) +
+          "<span>" + (isRunning ? "リスタート" : "スタート") + "</span>";
+        right.setAttribute("aria-label",
+          isRunning ? "リスタート（止めずに最初から）"
+            : state.status === "stopped" ? "スタート（止めたところから再開）" : "スタート");
+        right.disabled = state.status === "stopped"
+          ? remainingNow() <= 0 : state.durationMs <= 0;
+
+        ADJUSTMENTS.forEach(function (adj, i) {
+          adjustButtons[i].disabled = adj.ms > 0
+            ? state.durationMs >= MAX_MS : state.durationMs <= 0;
+        });
+
+        document.getElementById("vibe-switch")
+          .setAttribute("aria-checked", state.vibrationEnabled ? "true" : "false");
+        document.getElementById("vibe-test").disabled = !vibrateSupported;
+
+        renderReadout();
+        renderNotes();
+      }
+
+      /* --- 初期化 --- */
+      document.getElementById("left-btn").addEventListener("click", function () {
+        if (state.status === "running") stop(); else reset();
+      });
+      document.getElementById("right-btn").addEventListener("click", startOrRestart);
+      document.getElementById("vibe-test").addEventListener("click", function () {
+        tryVibrate([200, 100, 200, 100, 400]);
+      });
+      document.getElementById("vibe-switch").addEventListener("click", function () {
+        state.vibrationEnabled = !state.vibrationEnabled;
+        if (!state.vibrationEnabled) tryVibrate(0);
+        render();
+      });
+
+      buildDials();
+      buildAdjustments();
+      // ダイヤルの初期位置はアニメーションなしで合わせます。
+      var initialParts = partsOf(state.durationMs);
+      DIAL_DEFS.forEach(function (def) {
+        dials[def.key].scroller.scrollTop = initialParts[def.key] * ITEM_H;
+      });
+      syncDials();
+      render();
+    </script>
+  </body>
+</html>
